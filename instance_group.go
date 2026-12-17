@@ -70,6 +70,10 @@ type InstanceGroup struct {
 	// disks. Set, every VM gets an API socket and may open the files in it;
 	// unset, no disk can be added. See disk.go.
 	VMCacheDir string `json:"vm_cache_directory"`
+	// VMLandlock confines each VM's cloud-hypervisor to its own files with
+	// Landlock. Default true, which needs Linux 6.2 or later (Landlock ABI
+	// 3): Init fails on an older kernel. false runs VMs without it.
+	VMLandlock *bool `json:"vm_landlock"`
 
 	logger    hclog.Logger
 	inventory *Inventory
@@ -169,6 +173,11 @@ func (i *InstanceGroup) Init(ctx context.Context, logger hclog.Logger, settings 
 	i.inventory = NewInventory()
 
 	if err := checkTools(); err != nil {
+		return provider.ProviderInfo{}, err
+	}
+	if !i.landlock() {
+		i.logger.Warn("vm_landlock = false: VMs run without Landlock confining cloud-hypervisor to their files")
+	} else if err := checkLandlock(); err != nil {
 		return provider.ProviderInfo{}, err
 	}
 	i.danglingHooks = supportsDanglingHooks(i.Name)

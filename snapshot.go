@@ -360,6 +360,7 @@ func (i *InstanceGroup) prepareRestore(name, hostIP, disk, vsock string) (string
 		Vsock:        vsock,
 		Console:      consoleFile(i, name),
 		Landlock:     []string{i.imageDir()},
+		NoLandlock:   !i.landlock(),
 		Writable:     writable,
 	}); err != nil {
 		return "", err
@@ -407,6 +408,9 @@ type restoreSettings struct {
 	TemplateDisk, Disk, Tap, HostIP, Vsock, Console string
 	Landlock                                        []string // read-only paths
 	Writable                                        []string
+	// NoLandlock is vm_landlock = false: the restored VM runs without it,
+	// whatever its template ran with.
+	NoLandlock bool
 }
 
 // editRestoreConfig points a copy of the snapshot's config at one VM.
@@ -439,6 +443,10 @@ func editRestoreConfig(cfg map[string]any, r restoreSettings) error {
 		} else {
 			c["mode"], c["file"] = "Off", nil
 		}
+	}
+	if r.NoLandlock {
+		cfg["landlock_enable"], cfg["landlock_rules"] = false, nil
+		return nil
 	}
 	var rules []any
 	for _, p := range r.Writable {
