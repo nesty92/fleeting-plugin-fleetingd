@@ -440,13 +440,18 @@ func (i *Inventory) BootInstance(instanceGroup *InstanceGroup, opts *bootOptions
 
 	// Wait for the tap device: cloud-hypervisor makes it within tens of
 	// milliseconds, so look often. Up to ten seconds, as before.
+	tapReady := false
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if _, err := net.InterfaceByName(instanceName); err == nil {
+			tapReady = true
 			break
 		}
 	}
+	if !tapReady {
+		return fmt.Errorf("tap %s did not appear within 10s", instanceName)
+	}
 
-	// Render and apply nftables rules (wait for tap interface)
+	// Render and apply nftables rules (only ready taps; see ApplyNftables)
 	if err := i.ApplyNftables(instanceGroup); err != nil {
 		return err
 	}
@@ -712,8 +717,11 @@ func (i *Inventory) PrebuildInstance(instanceGroup *InstanceGroup) error {
 		time.Sleep(100 * time.Millisecond)
 		checkCounter++
 	}
+	if !tapReady {
+		return fmt.Errorf("tap %s did not appear while prebuilding", instanceName)
+	}
 
-	// Render and apply nftables rules (wait for tap interface)
+	// Render and apply nftables rules (only ready taps; see ApplyNftables)
 	err = i.ApplyNftables(instanceGroup)
 	if err != nil {
 		return err
@@ -960,6 +968,12 @@ func (i *Inventory) ApplyNftables(instanceGroup *InstanceGroup) error {
 
 	i.lock.RLock()
 	for _, instance := range i.instances {
+		// Only taps that already exist: BootInstance publishes into the inventory
+		// before cloud-hypervisor creates the tap. Parallel boots must not make
+		// nft -f bind netdev chains to a name that is not up yet.
+		if _, err := net.InterfaceByName(instance.Name); err != nil {
+			continue
+		}
 		templateArgs.Instances = append(templateArgs.Instances, nftablesTemplateInstanceInfo{
 			Name:                  instance.Name,
 			InstanceTapIP:         instance.InstanceTapIP,
