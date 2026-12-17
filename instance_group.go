@@ -77,7 +77,11 @@ type InstanceGroup struct {
 	// build-image; a runner's prebuild logs them and goes on, as it always
 	// has.
 	strictPrebuild bool
-	lockFile       *os.File
+	// danglingHooks is a kernel that takes an ingress chain on a device
+	// that doesn't exist yet (6.16 or so on): a VM's chain goes in before
+	// its tap is up. Older ones get it once the tap is. See ApplyNftables.
+	danglingHooks bool
+	lockFile      *os.File
 	// The prebuilt image in use, its kernel, and the shared lock that keeps
 	// other builds from deleting it.
 	imagePath  string
@@ -166,6 +170,10 @@ func (i *InstanceGroup) Init(ctx context.Context, logger hclog.Logger, settings 
 
 	if err := checkTools(); err != nil {
 		return provider.ProviderInfo{}, err
+	}
+	i.danglingHooks = supportsDanglingHooks(i.Name)
+	if !i.danglingHooks {
+		i.logger.Info("the kernel hooks only devices that exist: a VM's ingress filter goes in once its tap is up")
 	}
 
 	// Check disk dir is writable

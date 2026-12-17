@@ -440,10 +440,18 @@ func (i *Inventory) BootInstance(instanceGroup *InstanceGroup, opts *bootOptions
 
 	// Wait for the tap device: cloud-hypervisor makes it within tens of
 	// milliseconds, so look often. Up to ten seconds, as before.
+	tapUp := false
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if _, err := net.InterfaceByName(instanceName); err == nil {
+		if tapExists(instanceName) {
+			tapUp = true
 			break
 		}
+	}
+	// On a kernel that can't hook a missing device, the rules would leave
+	// this VM's filter out: it doesn't run without one.
+	if !tapUp && !instanceGroup.danglingHooks {
+		instanceCancelFunc()
+		return fmt.Errorf("starting %s: its tap device did not appear", instanceName)
 	}
 
 	// Render and apply nftables rules (wait for tap interface)
@@ -712,6 +720,12 @@ func (i *Inventory) PrebuildInstance(instanceGroup *InstanceGroup) error {
 		time.Sleep(100 * time.Millisecond)
 		checkCounter++
 	}
+	// As in BootInstance: no filter, no VM.
+	if !tapReady && !instanceGroup.danglingHooks {
+		instanceCancelFunc()
+		<-prebuildDone
+		return fmt.Errorf("starting %s: its tap device did not appear", instanceName)
+	}
 
 	// Render and apply nftables rules (wait for tap interface)
 	err = i.ApplyNftables(instanceGroup)
@@ -944,6 +958,8 @@ func (i *Inventory) ApplyNftables(instanceGroup *InstanceGroup) error {
 		Subnet          string
 		EgressInterface string
 		Instances       []nftablesTemplateInstanceInfo
+		// Filtered are the instances that get an ingress filter chain.
+		Filtered []nftablesTemplateInstanceInfo
 	}
 
 	templates, err := template.ParseFS(userDataTemplates, "templates/*.tpl")
@@ -960,12 +976,19 @@ func (i *Inventory) ApplyNftables(instanceGroup *InstanceGroup) error {
 
 	i.lock.RLock()
 	for _, instance := range i.instances {
-		templateArgs.Instances = append(templateArgs.Instances, nftablesTemplateInstanceInfo{
+		info := nftablesTemplateInstanceInfo{
 			Name:                  instance.Name,
 			InstanceTapIP:         instance.InstanceTapIP,
 			InstanceTapMacAddress: instance.InstanceTapMacAddress,
 			InstanceGateway:       instance.HostTapIP,
-		})
+		}
+		templateArgs.Instances = append(templateArgs.Instances, info)
+		// A kernel before 6.16 or so rejects the whole ruleset for one
+		// ingress chain whose device isn't there yet: a VM still starting
+		// gets its chain when it applies the rules itself, once its tap is.
+		if instanceGroup.danglingHooks || tapExists(instance.Name) {
+			templateArgs.Filtered = append(templateArgs.Filtered, info)
+		}
 	}
 	i.lock.RUnlock()
 
@@ -993,6 +1016,33 @@ func (i *Inventory) ApplyNftables(instanceGroup *InstanceGroup) error {
 	}
 
 	return nil
+}
+
+// tapExists tells whether a VM's tap device is there.
+func tapExists(name string) bool {
+	_, err := net.InterfaceByName(name)
+	return err == nil
+}
+
+// danglingHooksProbe is a netdev chain on a device that doesn't exist,
+// added and deleted in one batch: it leaves nothing behind, and fails on
+// a kernel that hooks only devices that are there.
+const danglingHooksProbe = `table netdev %[1]sprobe {
+  chain probe {
+    type filter hook ingress device "%[2]s" priority 0; policy accept;
+  }
+}
+delete table netdev %[1]sprobe;
+`
+
+// supportsDanglingHooks tells whether the kernel takes an ingress chain on
+// a device that doesn't exist yet.
+func supportsDanglingHooks(group string) bool {
+	device := make([]byte, 3) // nftprobe + 6: under IFNAMSIZ
+	_, _ = rand.Read(device)
+	cmd := exec.Command("nft", "-f", "-")
+	cmd.Stdin = strings.NewReader(fmt.Sprintf(danglingHooksProbe, group, "nftprobe"+hex.EncodeToString(device)))
+	return cmd.Run() == nil
 }
 
 // lastLines is the end of a process's output, for a log line.
