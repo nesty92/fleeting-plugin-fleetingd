@@ -22,9 +22,9 @@ table ip {{ .Name }}forwarding {
 
 table netdev {{ .Name }}filter;
 delete table netdev {{ .Name }}filter;
-{{ if .Instances }}
+{{ if .Filtered }}
 table netdev {{ .Name }}filter {
-{{ range $instance := .Instances }}
+{{ range $instance := .Filtered }}
   chain {{ $instance.Name }} {
     type filter hook ingress device "{{ $instance.Name }}" priority 0; policy accept;
 
