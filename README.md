@@ -13,6 +13,9 @@
 > - a qcow2 overlay per VM instead of a full copy of the image, sized to
 >   the group's `vm_disk_size_gb` (`vm_full_disk_copy = true` restores the copy);
 > - `vm_package_upgrade = false` to skip apt update and upgrade on every boot;
+> - a check at start for the kernel Landlock that cloud-hypervisor needs
+>   (Linux 6.2+), and `vm_landlock = false` to run VMs without it on an
+>   older kernel (see [Requirements](#requirements));
 > - `vm_prebuild_on_start = true` to build the image when the plugin starts,
 >   not when the first job arrives;
 > - `vm_snapshot = true` to restore VMs from a snapshot instead of booting
@@ -51,6 +54,27 @@ Note that there are [rootless alternatives](https://docs.gitlab.com/ci/docker/us
 ## Is it good?
 
 While the basic use case works and has been tested in multiple projects, this software should be considered early-stage. There are some areas to rework (looking at you nftables SNAT). In addition, more data on container image build performance is needed to determine whether it is viable to continue the project. It has been run successfully on Ubuntu 26.04 LTS and AlmaLinux 10.
+
+## Requirements
+
+The host, where gitlab-runner (or fleetci) runs the plugin:
+
+- **Linux, amd64 or arm64, with KVM** (`/dev/kvm`), nested if the host is
+  itself a VM.
+- **Root**: the plugin makes a tap per VM and applies the group's
+  nftables tables.
+- **On the PATH:** `cloud-hypervisor`, `nft` and `qemu-img`.
+- **Linux 6.2 or later, with Landlock enabled.** cloud-hypervisor's
+  `--landlock` confines each VM's process to that VM's files. From v48
+  it refuses to start unless the kernel has Landlock ABI 3, which
+  arrived in 6.2. Debian 12 (6.1) and Ubuntu 22.04 (5.15) are older: run
+  a newer kernel, such as Debian 12's backports kernel, or set
+  `vm_landlock = false` to run VMs without Landlock. Landlock must also
+  be in the kernel's `lsm=` list.
+
+The plugin checks these when it starts: a missing tool or an older
+kernel fails `Init` with a message saying which, so `fleetci check`
+or the runner's log shows it before any job does.
 
 ## Implementation Overview
 
@@ -252,6 +276,10 @@ You can run `fleeting-plugin-fleetingd licenses` to view the software's and depe
 
       # fork: apt update and upgrade in every VM on boot (the prebuild does both)
       vm_package_upgrade = true
+
+      # fork: confine each VM's cloud-hypervisor to its files with Landlock.
+      # Needs Linux 6.2+; false runs VMs without it on an older kernel.
+      vm_landlock = true
 
       # fork: build the image 10s after the plugin starts instead of on the first job
       vm_prebuild_on_start = false

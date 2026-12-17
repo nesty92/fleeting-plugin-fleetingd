@@ -295,8 +295,19 @@ func (i *Inventory) BootInstance(instanceGroup *InstanceGroup, opts *bootOptions
 			fmt.Sprintf("tap=%s,mac=%s,ip=%s,mask=255.255.255.252", instanceName, instanceMac, hostTapIP),
 			"--cmdline",
 			"console=hvc0 root=/dev/vda1 rw",
-			"--landlock",
 		)
+		// landlock confines cloud-hypervisor to the paths it is given.
+		landlock := func(rules ...string) {
+			if !instanceGroup.landlock() {
+				return
+			}
+			for _, r := range rules {
+				hypervisorCommand.Args = append(hypervisorCommand.Args, "--landlock-rules", r)
+			}
+		}
+		if instanceGroup.landlock() {
+			hypervisorCommand.Args = append(hypervisorCommand.Args, "--landlock")
+		}
 		if opts.template() {
 			// Paused and saved over the API; the agent listens on vsock.
 			var apiPath string
@@ -307,9 +318,9 @@ func (i *Inventory) BootInstance(instanceGroup *InstanceGroup, opts *bootOptions
 			}
 			hypervisorCommand.Args = append(hypervisorCommand.Args,
 				"--api-socket", "path="+apiPath,
-				"--vsock", "cid=3,socket="+vsockPath,
-				"--landlock-rules", fmt.Sprintf("path=%s,access=rw", opts.Template),
-				"--landlock-rules", fmt.Sprintf("path=%s,access=rw", instanceGroup.socketDir()))
+				"--vsock", "cid=3,socket="+vsockPath)
+			landlock(fmt.Sprintf("path=%s,access=rw", opts.Template),
+				fmt.Sprintf("path=%s,access=rw", instanceGroup.socketDir()))
 		}
 		hypervisorCommand.Args = append(hypervisorCommand.Args, "--balloon", "size=0,free_page_reporting=on")
 
@@ -324,14 +335,11 @@ func (i *Inventory) BootInstance(instanceGroup *InstanceGroup, opts *bootOptions
 		}
 
 		if !instanceGroup.VMFullDiskCopy {
-			// landlock confines cloud-hypervisor to the paths it is given; the
-			// overlay's backing image is read through the overlay.
-			hypervisorCommand.Args = append(hypervisorCommand.Args,
-				"--landlock-rules", fmt.Sprintf("path=%s,access=r", instanceGroup.imagePath))
+			// The overlay's backing image is read through the overlay.
+			landlock(fmt.Sprintf("path=%s,access=r", instanceGroup.imagePath))
 		}
 		if instanceGroup.VMCacheDir != "" && !opts.template() {
-			hypervisorCommand.Args = append(hypervisorCommand.Args,
-				"--landlock-rules", fmt.Sprintf("path=%s,access=rw", instanceGroup.VMCacheDir))
+			landlock(fmt.Sprintf("path=%s,access=rw", instanceGroup.VMCacheDir))
 		}
 	}
 	if instanceGroup.VMCacheDir != "" && !opts.template() {
@@ -614,8 +622,10 @@ func (i *Inventory) PrebuildInstance(instanceGroup *InstanceGroup) error {
 		"--balloon",
 		"size=0,free_page_reporting=on",
 		"--cmdline",
-		"console=hvc0 root=/dev/vda1 rw",
-		"--landlock")
+		"console=hvc0 root=/dev/vda1 rw")
+	if instanceGroup.landlock() {
+		hypervisorCommand.Args = append(hypervisorCommand.Args, "--landlock")
+	}
 
 	consolePath := ""
 	if instanceGroup.VMEnableVirtioConsole {
