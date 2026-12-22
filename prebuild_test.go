@@ -27,6 +27,16 @@ func renderPrebuild(t *testing.T, skipGitlabRunner bool, cmds ...string) string 
 	return b.String()
 }
 
+func TestPrebuildPtraceScope(t *testing.T) {
+	out := renderPrebuild(t, true)
+	if !strings.Contains(out, "kernel.yama.ptrace_scope=1") || !strings.Contains(out, "kernel.yama.ptrace_scope = 1") {
+		t.Errorf("prebuild should leave ptrace_scope at 1:\n%s", out)
+	}
+	if strings.Contains(out, "ptrace_scope=3") || strings.Contains(out, "ptrace_scope = 3") {
+		t.Errorf("prebuild still sets ptrace_scope 3:\n%s", out)
+	}
+}
+
 func TestPrebuildGitlabRunner(t *testing.T) {
 	if out := renderPrebuild(t, false); !strings.Contains(out, "apt install -y gitlab-runner") {
 		t.Errorf("gitlab-runner missing:\n%s", out)
