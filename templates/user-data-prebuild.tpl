@@ -9,9 +9,9 @@ packages:
   - ca-certificates
   - curl
 runcmd:
-  # Mitigate CVE-2026-46333
-  - sysctl -w kernel.yama.ptrace_scope=3
-  - echo "kernel.yama.ptrace_scope = 3" > /etc/sysctl.d/cve202646333.conf
+  # Ubuntu's default, so a job can strace the processes it starts.
+  - sysctl -w kernel.yama.ptrace_scope=1
+  - echo "kernel.yama.ptrace_scope = 1" > /etc/sysctl.d/cve202646333.conf
 
   # Mitigate Dirty Frag
   - echo "blacklist esp4" > /etc/modprobe.d/df-mitigation.conf
